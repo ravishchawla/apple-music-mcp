@@ -63,3 +63,24 @@ def serialize_item(item) -> dict:
         "lastPlayed": iso_from_nsdate(item.lastPlayedDate()),
         "year": int(item.year()) if item.year() else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# Search / filter
+# ---------------------------------------------------------------------------
+
+_SEARCH_FIELDS = ("name", "artist", "album", "albumArtist", "genre")
+
+
+def match_track(track: dict, query: Optional[str], field: Optional[str] = None) -> bool:
+    """Case-insensitive substring match. `field` limits the search to one field;
+    None searches across name/artist/album/albumArtist/genre. Empty/None query
+    matches everything."""
+    if not query:
+        return True
+    needle = query.lower()
+    fields = (field,) if field else _SEARCH_FIELDS
+    for f in fields:
+        if needle in (track.get(f) or "").lower():
+            return True
+    return False
