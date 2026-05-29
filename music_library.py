@@ -84,3 +84,111 @@ def match_track(track: dict, query: Optional[str], field: Optional[str] = None) 
         if needle in (track.get(f) or "").lower():
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# ITLibrary access layer
+# ---------------------------------------------------------------------------
+
+import threading
+
+import iTunesLibrary as IL
+
+_lib = None
+_lib_lock = threading.Lock()
+
+
+def _get_library():
+    """Lazy ITLibrary singleton. Raises an actionable error if Media access is
+    denied. ITLibrary is a load-time snapshot; callers that need freshness call
+    reload_library()."""
+    global _lib
+    with _lib_lock:
+        if _lib is not None:
+            return _lib
+        lib, err = IL.ITLibrary.alloc().initWithAPIVersion_error_("1.0", None)
+        if lib is None:
+            raise RuntimeError(
+                f"Could not open the Music library (error={err}). Grant access in "
+                "System Settings > Privacy & Security > Media & Apple Music, then "
+                "restart the server."
+            )
+        _lib = lib
+        return lib
+
+
+def reload_library() -> None:
+    """Refresh the snapshot so newly added/changed tracks are visible."""
+    lib = _get_library()
+    lib.reloadData()
+
+
+def _all_songs():
+    """All music tracks (excludes videos, podcasts, etc.)."""
+    lib = _get_library()
+    return [it for it in lib.allMediaItems()
+            if it.mediaKind() == IL.ITLibMediaItemMediaKindSong]
+
+
+def get_all_tracks(limit=None) -> list[dict]:
+    reload_library()
+    out = []
+    for it in _all_songs():
+        out.append(serialize_item(it))
+        if limit is not None and len(out) >= limit:
+            break
+    return out
+
+
+def search_tracks(query=None, field=None, limit=None) -> list[dict]:
+    reload_library()
+    out = []
+    for it in _all_songs():
+        d = serialize_item(it)
+        if match_track(d, query, field):
+            out.append(d)
+            if limit is not None and len(out) >= limit:
+                break
+    return out
+
+
+def get_track_by_id(track_id: str) -> Optional[dict]:
+    reload_library()
+    target = track_id.upper()
+    for it in _all_songs():
+        if hex_id(it.persistentID()) == target:
+            return serialize_item(it)
+    return None
+
+
+def get_playlists() -> list[dict]:
+    """All playlists with id, name, track count, kind."""
+    reload_library()
+    lib = _get_library()
+    out = []
+    for p in lib.allPlaylists():
+        items = p.items() or []
+        out.append({
+            "id": hex_id(p.persistentID()),
+            "name": p.name() or "",
+            "trackCount": len(items),
+            "isMaster": bool(p.isMaster()),
+        })
+    return out
+
+
+def get_playlist_tracks(playlist_name: str, limit=None) -> list[dict]:
+    """Tracks in a named playlist (exact name match)."""
+    reload_library()
+    lib = _get_library()
+    for p in lib.allPlaylists():
+        if (p.name() or "") == playlist_name:
+            out = []
+            for it in (p.items() or []):
+                if it.mediaKind() != IL.ITLibMediaItemMediaKindSong:
+                    continue
+                out.append(serialize_item(it))
+                if limit is not None and len(out) >= limit:
+                    break
+            return out
+    raise RuntimeError(f"Playlist not found: {playlist_name}")
