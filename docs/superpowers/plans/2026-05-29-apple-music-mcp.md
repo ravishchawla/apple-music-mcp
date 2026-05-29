@@ -31,6 +31,15 @@ These were confirmed against the live machine — rely on them:
 - **GOTCHA:** When the Automation→Music TCC permission is NOT granted to the running process, ScriptingBridge calls like `music.sources()` return an **empty array silently** (no exception). The server must detect this and raise an actionable error rather than behaving as if the library is empty.
 - Music ScriptingBridge `track.rating()` is on a **0–100** scale; stars = rating / 20.
 
+**Additional facts confirmed by a deeper live ScriptingBridge probe (rely on these — they corrected initial assumptions):**
+
+- `playerState()` returns a **fourCharCode int**, NOT 0–4. Decode to a 4-char string and map: `kPSS`=stopped, `kPSP`=playing, `kPSp`=paused, `kPSF`=fast-forwarding, `kPSR`=rewinding. (e.g. stopped = `1800426323`.)
+- `songRepeat()` / `setSongRepeat_()` also use **fourCharCodes**: off=`'kRpO'`=`0x6B52704F`, one=`'kRp1'`=`0x6B527031`, all=`'kRpA'`=`0x6B527041`.
+- The master Library playlist (all local tracks) is found by `playlist.specialKind() == 0x6B53704C` (`'kSpL'`). There is **no** `source.libraryPlaylist()` accessor. The `Music` playlist is `kSpZ` (`0x6B53705A`).
+- The "loved" property was **renamed to `favorited`** in current Music.app: a real track responds to `setFavorited:` / `favorited`, NOT `setLoved:`. `disliked`/`setDisliked:` still exist. (The Task 7 `set_loved` selector-detection handles this; `setFavorited:` is the live winner.)
+- `track.setRating_`, `track.playOnce_`, `shuffleEnabled()`/`setShuffleEnabled_`, `soundVolume()`/`setSoundVolume_` all confirmed present and working.
+- **ID-seam gate pre-verified:** 40/40 sampled SB library tracks matched ITLibrary by 16-hex `persistentID`. The `NSPredicate.predicateWithFormat_("persistentID == %@", hexid)` lookup returns exactly 1 match for an SB-present track. ITLibrary (7145 items) is a superset of the SB scripting library (3690 tracks) because it includes Apple Music cloud tracks; `_find_track` returning None for such a track-id is **expected** and should surface as "Track not found", not treated as a bug.
+
 ---
 
 ## File Structure
@@ -633,17 +642,18 @@ Locate a Music track by canonical hex id, then set its rating / loved state. Thi
 ```python
 # append to music_control.py
 
+_KSPL = 0x6B53704C  # 'kSpL' — the master Library playlist (every local track)
+
+
 def _library_playlist(app):
-    """The main library playlist (contains every track). Music exposes it as
-    the source's library playlist; fall back to the largest playlist."""
-    for s in (app.sources() or []):
-        lp = s.libraryPlaylist() if hasattr(s, "libraryPlaylist") else None
-        if lp is not None:
-            return lp
-    # Fallback: largest playlist across sources.
+    """The master Library playlist (every track), identified by its specialKind
+    'kSpL'. Falls back to the largest playlist if not found. (There is no
+    source.libraryPlaylist() accessor — confirmed by live probe.)"""
     best = None
     for s in (app.sources() or []):
         for p in (s.playlists() or []):
+            if p.respondsToSelector_(b"specialKind") and p.specialKind() == _KSPL:
+                return p
             n = len(p.tracks() or [])
             if best is None or n > best[0]:
                 best = (n, p)
@@ -753,13 +763,27 @@ git commit -m "feat: track resolution by hex id + rating/loved writes"
 ```python
 # append to music_control.py
 
-_PLAYER_STATE = {0: "stopped", 1: "playing", 2: "paused", 3: "fast-forwarding", 4: "rewinding"}
+import struct
+
+# playerState returns a fourCharCode int (NOT 0-4); decode and map by string.
+_PLAYER_STATE = {
+    "kPSS": "stopped", "kPSP": "playing", "kPSp": "paused",
+    "kPSF": "fast-forwarding", "kPSR": "rewinding",
+}
+
+
+def _fourcc(n) -> str:
+    """Decode a fourCharCode OSType int to its 4-char string (e.g. 'kPSP')."""
+    try:
+        return struct.pack(">I", int(n)).decode("mac_roman")
+    except Exception:
+        return ""
 
 
 def now_playing() -> dict:
     """Current track + player state + position (seconds)."""
     app = _ensure_ready()
-    state = _PLAYER_STATE.get(int(app.playerState()), "unknown")
+    state = _PLAYER_STATE.get(_fourcc(app.playerState()), "unknown")
     t = _current_track(app)
     if t is None:
         return {"state": state, "track": None, "positionSeconds": None}
@@ -809,14 +833,14 @@ def set_shuffle(enabled: bool) -> dict:
     return {"shuffle": bool(app.shuffleEnabled())}
 
 
-_REPEAT = {"off": 0, "one": 1, "all": 2}  # EKShuffle-style enum; Music uses 'off/one/all'
+# songRepeat uses fourCharCode OSTypes: 'kRpO' off, 'kRp1' one, 'kRpA' all.
+_REPEAT = {"off": 0x6B52704F, "one": 0x6B527031, "all": 0x6B527041}
 
 
 def set_repeat(mode: str) -> dict:
     if mode not in _REPEAT:
         raise ValueError("mode must be 'off', 'one', or 'all'")
     app = _ensure_ready()
-    # songRepeat takes a fourCharCode enum; ScriptingBridge accepts the int.
     app.setSongRepeat_(_REPEAT[mode])
     return {"repeat": mode}
 
