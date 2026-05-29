@@ -47,3 +47,91 @@ def _ensure_ready():
             "'Music' checkbox. Then restart the server."
         )
     return app
+
+
+# ---------------------------------------------------------------------------
+# Track resolution and rating writes (Task 7)
+# ---------------------------------------------------------------------------
+
+_KSPL = 0x6B53704C  # 'kSpL' — the master Library playlist (every local track)
+
+
+def _library_playlist(app):
+    """The master Library playlist (every track), identified by its specialKind
+    'kSpL'. Falls back to the largest playlist if not found. (There is no
+    source.libraryPlaylist() accessor.)"""
+    best = None
+    for s in (app.sources() or []):
+        for p in (s.playlists() or []):
+            if p.respondsToSelector_(b"specialKind") and p.specialKind() == _KSPL:
+                return p
+            n = len(p.tracks() or [])
+            if best is None or n > best[0]:
+                best = (n, p)
+    if best is None:
+        raise RuntimeError("No playlists found in Music.")
+    return best[1]
+
+
+def _find_track(app, track_id: str):
+    """Locate a Music track by canonical 16-hex persistentID via an NSPredicate
+    filter on the library playlist's tracks (fast, no Python loop)."""
+    from Foundation import NSPredicate
+    target = track_id.upper()
+    lp = _library_playlist(app)
+    pred = NSPredicate.predicateWithFormat_("persistentID == %@", target)
+    matches = lp.tracks().filteredArrayUsingPredicate_(pred)
+    if matches and len(matches):
+        return matches[0]
+    return None
+
+
+def _current_track(app):
+    t = app.currentTrack()
+    # currentTrack() returns a proxy even when nothing plays; guard via exists().
+    if t is None or not t.exists():
+        return None
+    return t
+
+
+def _resolve_track(app, track_id: Optional[str]):
+    """Get the target track: by id if given, else the current track."""
+    if track_id:
+        t = _find_track(app, track_id)
+        if t is None:
+            raise RuntimeError(f"Track not found: {track_id}")
+        return t
+    t = _current_track(app)
+    if t is None:
+        raise RuntimeError("No track id given and nothing is currently playing.")
+    return t
+
+
+def set_rating(track_id: Optional[str], stars: int) -> dict:
+    """Set 0-5 star rating (mapped to Music's 0-100). track_id defaults to the
+    current track."""
+    if stars < 0 or stars > 5:
+        raise ValueError(f"stars must be 0-5, got {stars}")
+    app = _ensure_ready()
+    t = _resolve_track(app, track_id)
+    t.setRating_(stars * 20)
+    return {"id": t.persistentID(), "name": t.name(), "rating": stars}
+
+
+def set_loved(track_id: Optional[str], state: str) -> dict:
+    """Set loved/disliked/neutral. `state` is 'loved' | 'disliked' | 'none'.
+    The property name changed across Music versions (loved -> favorited), so
+    detect which selector the track responds to."""
+    if state not in ("loved", "disliked", "none"):
+        raise ValueError("state must be 'loved', 'disliked', or 'none'")
+    app = _ensure_ready()
+    t = _resolve_track(app, track_id)
+    loved = state == "loved"
+    disliked = state == "disliked"
+    if t.respondsToSelector_(b"setFavorited:"):
+        t.setFavorited_(loved)
+    elif t.respondsToSelector_(b"setLoved:"):
+        t.setLoved_(loved)
+    if t.respondsToSelector_(b"setDisliked:"):
+        t.setDisliked_(disliked)
+    return {"id": t.persistentID(), "name": t.name(), "loved": state}
