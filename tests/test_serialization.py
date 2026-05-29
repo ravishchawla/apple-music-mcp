@@ -29,3 +29,48 @@ def test_rating100_from_stars_rejects_out_of_range():
 
 def test_iso_from_nsdate_none():
     assert iso_from_nsdate(None) is None
+
+
+# append to tests/test_serialization.py
+from music_library import serialize_item
+
+
+class _FakeArtist:
+    def __init__(self, name): self._n = name
+    def name(self): return self._n
+
+
+class _FakeAlbum:
+    def __init__(self, title, album_artist): self._t, self._aa = title, album_artist
+    def title(self): return self._t
+    def albumArtist(self): return self._aa
+
+
+class _FakeItem:
+    def __init__(self):
+        self._pid = 2425546379691972125
+    def persistentID(self): return self._pid
+    def title(self): return "Waat Laga Denge"
+    def artist(self): return _FakeArtist("Vijay Deverakonda")
+    def album(self): return _FakeAlbum("Liger", "Various")
+    def genre(self): return "Bollywood"
+    def totalTime(self): return 215000          # ms
+    def rating(self): return 80
+    def playCount(self): return 12
+    def lastPlayedDate(self): return None
+    def year(self): return 2022
+
+
+def test_serialize_item_shape():
+    d = serialize_item(_FakeItem())
+    assert d["id"] == "21A94594CBC6561D"
+    assert d["name"] == "Waat Laga Denge"
+    assert d["artist"] == "Vijay Deverakonda"
+    assert d["album"] == "Liger"
+    assert d["albumArtist"] == "Various"
+    assert d["genre"] == "Bollywood"
+    assert d["durationSeconds"] == 215
+    assert d["rating"] == 4
+    assert d["playCount"] == 12
+    assert d["lastPlayed"] is None
+    assert d["year"] == 2022

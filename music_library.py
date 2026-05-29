@@ -42,3 +42,24 @@ def iso_from_nsdate(d) -> Optional[str]:
         return None
     ts = d.timeIntervalSince1970()
     return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+
+
+def serialize_item(item) -> dict:
+    """ITLibMediaItem -> track dict (the shape every tool returns).
+    Defensive against None sub-objects (artist/album can be missing)."""
+    artist = item.artist()
+    album = item.album()
+    total_ms = item.totalTime() or 0
+    return {
+        "id": hex_id(item.persistentID()),
+        "name": item.title() or "",
+        "artist": (artist.name() if artist else "") or "",
+        "album": (album.title() if album else "") or "",
+        "albumArtist": (album.albumArtist() if album else "") or "",
+        "genre": item.genre() or "",
+        "durationSeconds": int(total_ms / 1000),
+        "rating": stars_from_rating100(item.rating()),
+        "playCount": int(item.playCount() or 0),
+        "lastPlayed": iso_from_nsdate(item.lastPlayedDate()),
+        "year": int(item.year()) if item.year() else None,
+    }
