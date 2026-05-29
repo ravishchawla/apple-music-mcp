@@ -19,6 +19,14 @@ _app = None
 _app_lock = threading.Lock()
 
 
+def _canonical_id(sb_persistent_id) -> str:
+    """Normalize a ScriptingBridge track persistentID to the canonical 16-char
+    uppercase hex string used everywhere else (matches music_library.hex_id).
+    ScriptingBridge already returns uppercase hex today, but normalize defensively
+    so all tools speak one id vocabulary regardless of Music's formatting."""
+    return format(int(str(sb_persistent_id), 16), "016X")
+
+
 def _music():
     """Lazy SBApplication handle for Music.app."""
     global _app
@@ -79,6 +87,8 @@ def _find_track(app, track_id: str):
     from Foundation import NSPredicate
     target = track_id.upper()
     lp = _library_playlist(app)
+    # Relies on Music returning persistentID as the same 16-char uppercase hex
+    # ITLibrary produces (verified). _canonical_id normalizes the reverse direction.
     pred = NSPredicate.predicateWithFormat_("persistentID == %@", target)
     matches = lp.tracks().filteredArrayUsingPredicate_(pred)
     if matches and len(matches):
@@ -115,7 +125,7 @@ def set_rating(track_id: Optional[str], stars: int) -> dict:
     app = _ensure_ready()
     t = _resolve_track(app, track_id)
     t.setRating_(stars * 20)
-    return {"id": t.persistentID(), "name": t.name(), "rating": stars}
+    return {"id": _canonical_id(t.persistentID()), "name": t.name(), "rating": stars}
 
 
 def set_loved(track_id: Optional[str], state: str) -> dict:
@@ -134,7 +144,7 @@ def set_loved(track_id: Optional[str], state: str) -> dict:
         t.setLoved_(loved)
     if t.respondsToSelector_(b"setDisliked:"):
         t.setDisliked_(disliked)
-    return {"id": t.persistentID(), "name": t.name(), "loved": state}
+    return {"id": _canonical_id(t.persistentID()), "name": t.name(), "loved": state}
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +179,7 @@ def now_playing() -> dict:
         "state": state,
         "positionSeconds": int(app.playerPosition() or 0),
         "track": {
-            "id": t.persistentID(),
+            "id": _canonical_id(t.persistentID()),
             "name": t.name(),
             "artist": t.artist(),
             "album": t.album(),
