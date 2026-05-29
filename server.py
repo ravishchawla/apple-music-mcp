@@ -146,6 +146,120 @@ else:
 mcp = FastMCP("apple-music", transport_security=_transport_security)
 
 
+# --- Library (read) tools ---
+
+@mcp.tool()
+def list_playlists() -> list[dict]:
+    """List every playlist with id, name, trackCount, isMaster."""
+    return lib.get_playlists()
+
+
+@mcp.tool()
+def search_library(query: str, field: Optional[str] = None, limit: Optional[int] = 50) -> list[dict]:
+    """Search the library. `query` is a case-insensitive substring. `field`
+    optionally limits the match to one of name/artist/album/albumArtist/genre.
+    Returns track objects."""
+    return lib.search_tracks(query=query, field=field, limit=limit)
+
+
+@mcp.tool()
+def list_tracks(playlist: Optional[str] = None, limit: Optional[int] = 100) -> list[dict]:
+    """List tracks. With `playlist`, lists that named playlist's tracks;
+    otherwise the whole library (capped by `limit`)."""
+    if playlist:
+        return lib.get_playlist_tracks(playlist, limit=limit)
+    return lib.get_all_tracks(limit=limit)
+
+
+@mcp.tool()
+def get_track(id: str) -> Optional[dict]:
+    """Fetch one track by its id (16-char hex persistentID). Null if not found."""
+    return lib.get_track_by_id(id)
+
+
+# --- Playback tools ---
+
+@mcp.tool()
+def now_playing() -> dict:
+    """Current track, player state (stopped/playing/paused), and position in seconds."""
+    return ctl.now_playing()
+
+
+@mcp.tool()
+def play(id: Optional[str] = None, name: Optional[str] = None,
+         playlist: Optional[str] = None) -> dict:
+    """Start playback. Provide exactly one of: `id` (exact track), `name`
+    (fuzzy: plays the top library search hit), or `playlist` (by name).
+    With none, resumes the current track."""
+    if id:
+        return ctl.play_by_id(id)
+    if playlist:
+        return ctl.play_playlist(playlist)
+    if name:
+        hits = lib.search_tracks(query=name, limit=1)
+        if not hits:
+            raise RuntimeError(f"No track matched: {name}")
+        return ctl.play_by_id(hits[0]["id"])
+    return ctl.play_pause()
+
+
+@mcp.tool()
+def pause() -> dict:
+    """Pause playback."""
+    return ctl.pause()
+
+
+@mcp.tool()
+def play_pause() -> dict:
+    """Toggle play/pause."""
+    return ctl.play_pause()
+
+
+@mcp.tool()
+def next_track() -> dict:
+    """Skip to the next track."""
+    return ctl.next_track()
+
+
+@mcp.tool()
+def previous_track() -> dict:
+    """Go to the previous track."""
+    return ctl.previous_track()
+
+
+@mcp.tool()
+def set_volume(level: int) -> dict:
+    """Set the player volume (0-100)."""
+    return ctl.set_volume(level)
+
+
+@mcp.tool()
+def set_shuffle(enabled: bool) -> dict:
+    """Enable or disable shuffle."""
+    return ctl.set_shuffle(enabled)
+
+
+@mcp.tool()
+def set_repeat(mode: str) -> dict:
+    """Set repeat mode: 'off', 'one', or 'all'."""
+    return ctl.set_repeat(mode)
+
+
+# --- Rating tools ---
+
+@mcp.tool()
+def set_rating(stars: int, id: Optional[str] = None) -> dict:
+    """Set a 0-5 star rating. `id` defaults to the currently playing track."""
+    return ctl.set_rating(id, stars)
+
+
+@mcp.tool()
+def set_loved(state: str, id: Optional[str] = None) -> dict:
+    """Set love state: 'loved', 'disliked', or 'none'. `id` defaults to the
+    currently playing track."""
+    return ctl.set_loved(id, state)
+
+
 # --- HTTP transport + auth ---------------------------------------------------
 
 # --- OAuth 2.1 shim ----------------------------------------------------------
