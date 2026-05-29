@@ -135,3 +135,110 @@ def set_loved(track_id: Optional[str], state: str) -> dict:
     if t.respondsToSelector_(b"setDisliked:"):
         t.setDisliked_(disliked)
     return {"id": t.persistentID(), "name": t.name(), "loved": state}
+
+
+# ---------------------------------------------------------------------------
+# Playback transport + now-playing (Task 8)
+# ---------------------------------------------------------------------------
+
+import struct
+
+# playerState returns a fourCharCode int (NOT 0-4); decode and map by string.
+_PLAYER_STATE = {
+    "kPSS": "stopped", "kPSP": "playing", "kPSp": "paused",
+    "kPSF": "fast-forwarding", "kPSR": "rewinding",
+}
+
+
+def _fourcc(n) -> str:
+    """Decode a fourCharCode OSType int to its 4-char string (e.g. 'kPSP')."""
+    try:
+        return struct.pack(">I", int(n)).decode("mac_roman")
+    except Exception:
+        return ""
+
+
+def now_playing() -> dict:
+    """Current track + player state + position (seconds)."""
+    app = _ensure_ready()
+    state = _PLAYER_STATE.get(_fourcc(app.playerState()), "unknown")
+    t = _current_track(app)
+    if t is None:
+        return {"state": state, "track": None, "positionSeconds": None}
+    return {
+        "state": state,
+        "positionSeconds": int(app.playerPosition() or 0),
+        "track": {
+            "id": t.persistentID(),
+            "name": t.name(),
+            "artist": t.artist(),
+            "album": t.album(),
+            "durationSeconds": int(t.duration() or 0),
+            "rating": round(int(t.rating() or 0) / 20),
+        },
+    }
+
+
+def pause() -> dict:
+    app = _ensure_ready(); app.pause()
+    return now_playing()
+
+
+def play_pause() -> dict:
+    app = _ensure_ready(); app.playpause()
+    return now_playing()
+
+
+def next_track() -> dict:
+    app = _ensure_ready(); app.nextTrack()
+    return now_playing()
+
+
+def previous_track() -> dict:
+    app = _ensure_ready(); app.previousTrack()
+    return now_playing()
+
+
+def set_volume(level: int) -> dict:
+    if level < 0 or level > 100:
+        raise ValueError("level must be 0-100")
+    app = _ensure_ready(); app.setSoundVolume_(level)
+    return {"volume": int(app.soundVolume())}
+
+
+def set_shuffle(enabled: bool) -> dict:
+    app = _ensure_ready(); app.setShuffleEnabled_(bool(enabled))
+    return {"shuffle": bool(app.shuffleEnabled())}
+
+
+# songRepeat uses fourCharCode OSTypes: 'kRpO' off, 'kRp1' one, 'kRpA' all.
+_REPEAT = {"off": 0x6B52704F, "one": 0x6B527031, "all": 0x6B527041}
+
+
+def set_repeat(mode: str) -> dict:
+    if mode not in _REPEAT:
+        raise ValueError("mode must be 'off', 'one', or 'all'")
+    app = _ensure_ready()
+    app.setSongRepeat_(_REPEAT[mode])
+    return {"repeat": mode}
+
+
+def play_by_id(track_id: str) -> dict:
+    """Play a specific track by canonical hex id."""
+    app = _ensure_ready()
+    t = _find_track(app, track_id)
+    if t is None:
+        raise RuntimeError(f"Track not found: {track_id}")
+    t.playOnce_(True)
+    return now_playing()
+
+
+def play_playlist(name: str) -> dict:
+    """Play a named playlist from the start."""
+    app = _ensure_ready()
+    for s in (app.sources() or []):
+        for p in (s.playlists() or []):
+            if (p.name() or "") == name:
+                p.playOnce_(True)
+                return now_playing()
+    raise RuntimeError(f"Playlist not found: {name}")
