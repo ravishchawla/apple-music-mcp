@@ -1,0 +1,9 @@
+mcp>=1.2.0
+uvicorn>=0.30.0
+starlette>=0.37.0
+python-dotenv>=1.0.0
+# PyObjC bindings. ITLibrary backs all reads (fast, native, ~7k items in ms);
+# ScriptingBridge drives Music.app for playback + rating writes.
+pyobjc-framework-iTunesLibrary>=10.0
+pyobjc-framework-ScriptingBridge>=10.0
+pyobjc-framework-Cocoa>=10.0
